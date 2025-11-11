@@ -1,0 +1,69 @@
+# Market Data Engine Configuration Example
+# Copy this file to config.yaml and fill in your API keys
+
+# API Keys for different data providers
+api_keys:
+  alpha_vantage: "YOUR_ALPHA_VANTAGE_API_KEY"
+  polygon_io: "YOUR_POLYGON_IO_API_KEY"
+  finnhub: "YOUR_FINNHUB_API_KEY"
+
+# Data source preferences (priority order)
+data_sources:
+  primary: "yahoo"  # Options: yahoo, alpha_vantage, polygon_io
+  fallback: ["alpha_vantage", "polygon_io"]
+
+# Real-time streaming configuration
+streaming:
+  enabled: true
+  buffer_size: 1000
+  reconnect_attempts: 5
+
+# Data storage configuration
+storage:
+  type: "sqlite"  # Options: sqlite, postgresql, mysql
+  path: "data/market_data.db"
+  cache_enabled: true
+  cache_ttl: 300  # seconds
+
+# Database connection (for PostgreSQL/MySQL)
+database:
+  host: "localhost"
+  port: 5432
+  name: "market_data"
+  user: "your_user"
+  password: "your_password"
+
+# Redis cache configuration
+redis:
+  host: "localhost"
+  port: 6379
+  db: 0
+  password: null
+
+# Data fetching settings
+fetching:
+  rate_limit: 5  # requests per second
+  timeout: 30  # seconds
+  retry_attempts: 3
+  retry_delay: 2  # seconds
+
+# Analysis settings
+analysis:
+  technical_indicators:
+    - "sma"  # Simple Moving Average
+    - "ema"  # Exponential Moving Average
+    - "rsi"  # Relative Strength Index
+    - "macd"  # Moving Average Convergence Divergence
+    - "bollinger_bands"
+
+  periods:
+    short: 20
+    medium: 50
+    long: 200
+
+# Logging configuration
+logging:
+  level: "INFO"  # Options: DEBUG, INFO, WARNING, ERROR, CRITICAL
+  file: "logs/market_engine.log"
+  console: true
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
