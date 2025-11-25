@@ -42,9 +42,10 @@ config.yaml
 *.db
 *.sqlite
 *.sqlite3
-data/
+/data/
 logs/
 *.log
+!src/data/
 
 # Cache
 .cache/

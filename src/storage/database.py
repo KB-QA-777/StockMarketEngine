@@ -1,8 +1,9 @@
 """
-Database management for historical market data
+Database management for historical market data and sentiment analysis
 """
 
 import sqlite3
+import json
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import pandas as pd
@@ -92,6 +93,98 @@ class DatabaseManager:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_ohlcv_timestamp ON ohlcv(timestamp)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_quotes_symbol ON quotes(symbol)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_quotes_timestamp ON quotes(timestamp)")
+
+            # Sentiment tables
+            # News articles table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS news_articles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    url TEXT,
+                    content TEXT,
+                    summary TEXT,
+                    author TEXT,
+                    category TEXT,
+                    region TEXT,
+                    symbols TEXT,
+                    published_at TIMESTAMP NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # Sentiment scores table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS sentiment_scores (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT,
+                    news_id INTEGER,
+                    score REAL NOT NULL,
+                    confidence REAL NOT NULL,
+                    signal TEXT NOT NULL,
+                    positive_score REAL,
+                    negative_score REAL,
+                    neutral_score REAL,
+                    compound_score REAL,
+                    method TEXT,
+                    keywords TEXT,
+                    analyzed_at TIMESTAMP NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (news_id) REFERENCES news_articles(id)
+                )
+            """)
+
+            # Stock sentiment summary table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS stock_sentiment (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    name TEXT,
+                    overall_score REAL NOT NULL,
+                    overall_signal TEXT NOT NULL,
+                    positive_news_count INTEGER DEFAULT 0,
+                    negative_news_count INTEGER DEFAULT 0,
+                    neutral_news_count INTEGER DEFAULT 0,
+                    major_events TEXT,
+                    key_factors TEXT,
+                    risk_level TEXT,
+                    recommendation TEXT,
+                    trend TEXT,
+                    momentum REAL,
+                    analyzed_at TIMESTAMP NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(symbol, analyzed_at)
+                )
+            """)
+
+            # Market sentiment table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS market_sentiment (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    region TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    overall_score REAL NOT NULL,
+                    overall_signal TEXT NOT NULL,
+                    fear_greed_index REAL,
+                    volatility_index REAL,
+                    market_breadth REAL,
+                    sector_sentiments TEXT,
+                    outlook TEXT,
+                    prediction TEXT,
+                    confidence REAL,
+                    global_factors TEXT,
+                    analyzed_at TIMESTAMP NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            # Create sentiment indexes
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_news_published ON news_articles(published_at)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_news_symbols ON news_articles(symbols)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_sentiment_symbol ON sentiment_scores(symbol)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_sentiment_analyzed ON sentiment_scores(analyzed_at)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_stock_sentiment_symbol ON stock_sentiment(symbol)")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_market_sentiment_region ON market_sentiment(region)")
 
             conn.commit()
 
@@ -351,3 +444,313 @@ class DatabaseManager:
         except Exception as e:
             logger.error(f"Error deleting OHLCV data: {str(e)}")
             return 0
+
+    # Sentiment storage methods
+
+    def save_news_article(self, news_item) -> Optional[int]:
+        """
+        Save a news article
+
+        Args:
+            news_item: NewsItem object to save
+
+        Returns:
+            ID of saved article or None if failed
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO news_articles
+                    (title, source, url, content, summary, author, category, region, symbols, published_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    news_item.title,
+                    news_item.source,
+                    news_item.url,
+                    news_item.content,
+                    news_item.summary,
+                    news_item.author,
+                    news_item.category.value if hasattr(news_item.category, 'value') else str(news_item.category),
+                    news_item.region.value if hasattr(news_item.region, 'value') else str(news_item.region),
+                    json.dumps(news_item.symbols) if news_item.symbols else None,
+                    news_item.published_at
+                ))
+                conn.commit()
+                return cursor.lastrowid
+
+        except Exception as e:
+            logger.error(f"Error saving news article: {str(e)}")
+            return None
+
+    def save_sentiment_score(
+        self,
+        sentiment_score,
+        symbol: Optional[str] = None,
+        news_id: Optional[int] = None
+    ) -> bool:
+        """
+        Save a sentiment score
+
+        Args:
+            sentiment_score: SentimentScore object
+            symbol: Optional stock symbol
+            news_id: Optional news article ID
+
+        Returns:
+            True if successful
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO sentiment_scores
+                    (symbol, news_id, score, confidence, signal, positive_score, negative_score,
+                     neutral_score, compound_score, method, keywords, analyzed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    symbol,
+                    news_id,
+                    sentiment_score.score,
+                    sentiment_score.confidence,
+                    sentiment_score.signal.value if hasattr(sentiment_score.signal, 'value') else str(sentiment_score.signal),
+                    sentiment_score.positive_score,
+                    sentiment_score.negative_score,
+                    sentiment_score.neutral_score,
+                    sentiment_score.compound_score,
+                    sentiment_score.method,
+                    json.dumps(sentiment_score.keywords_found) if sentiment_score.keywords_found else None,
+                    sentiment_score.analyzed_at
+                ))
+                conn.commit()
+            return True
+
+        except Exception as e:
+            logger.error(f"Error saving sentiment score: {str(e)}")
+            return False
+
+    def save_stock_sentiment(self, stock_sentiment) -> bool:
+        """
+        Save stock sentiment analysis
+
+        Args:
+            stock_sentiment: StockSentiment object
+
+        Returns:
+            True if successful
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT OR REPLACE INTO stock_sentiment
+                    (symbol, name, overall_score, overall_signal, positive_news_count,
+                     negative_news_count, neutral_news_count, major_events, key_factors,
+                     risk_level, recommendation, trend, momentum, analyzed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    stock_sentiment.symbol,
+                    stock_sentiment.name,
+                    stock_sentiment.overall_score,
+                    stock_sentiment.overall_signal.value if hasattr(stock_sentiment.overall_signal, 'value') else str(stock_sentiment.overall_signal),
+                    stock_sentiment.positive_news_count,
+                    stock_sentiment.negative_news_count,
+                    stock_sentiment.neutral_news_count,
+                    json.dumps(stock_sentiment.major_events) if stock_sentiment.major_events else None,
+                    json.dumps(stock_sentiment.key_factors) if stock_sentiment.key_factors else None,
+                    stock_sentiment.risk_level,
+                    stock_sentiment.recommendation,
+                    stock_sentiment.trend,
+                    stock_sentiment.momentum,
+                    stock_sentiment.analyzed_at
+                ))
+                conn.commit()
+            return True
+
+        except Exception as e:
+            logger.error(f"Error saving stock sentiment: {str(e)}")
+            return False
+
+    def save_market_sentiment(self, market_sentiment) -> bool:
+        """
+        Save market sentiment analysis
+
+        Args:
+            market_sentiment: MarketSentiment object
+
+        Returns:
+            True if successful
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    INSERT INTO market_sentiment
+                    (region, name, overall_score, overall_signal, fear_greed_index,
+                     volatility_index, market_breadth, sector_sentiments, outlook,
+                     prediction, confidence, global_factors, analyzed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    market_sentiment.region.value if hasattr(market_sentiment.region, 'value') else str(market_sentiment.region),
+                    market_sentiment.name,
+                    market_sentiment.overall_score,
+                    market_sentiment.overall_signal.value if hasattr(market_sentiment.overall_signal, 'value') else str(market_sentiment.overall_signal),
+                    market_sentiment.fear_greed_index,
+                    market_sentiment.volatility_index,
+                    market_sentiment.market_breadth,
+                    json.dumps(market_sentiment.sector_sentiments) if market_sentiment.sector_sentiments else None,
+                    market_sentiment.outlook,
+                    market_sentiment.prediction,
+                    market_sentiment.confidence,
+                    json.dumps(market_sentiment.global_factors) if market_sentiment.global_factors else None,
+                    market_sentiment.analyzed_at
+                ))
+                conn.commit()
+            return True
+
+        except Exception as e:
+            logger.error(f"Error saving market sentiment: {str(e)}")
+            return False
+
+    def get_stock_sentiment_history(
+        self,
+        symbol: str,
+        days: int = 30,
+        limit: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Get historical sentiment for a stock
+
+        Args:
+            symbol: Stock symbol
+            days: Number of days of history
+            limit: Maximum records to return
+
+        Returns:
+            List of sentiment records
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    SELECT symbol, name, overall_score, overall_signal, positive_news_count,
+                           negative_news_count, neutral_news_count, risk_level, recommendation,
+                           trend, momentum, analyzed_at
+                    FROM stock_sentiment
+                    WHERE symbol = ?
+                    AND analyzed_at >= datetime('now', ?)
+                    ORDER BY analyzed_at DESC
+                """
+                params = [symbol, f'-{days} days']
+
+                if limit:
+                    query += f" LIMIT {limit}"
+
+                cursor.execute(query, params)
+                rows = cursor.fetchall()
+
+                results = []
+                for row in rows:
+                    results.append({
+                        'symbol': row[0],
+                        'name': row[1],
+                        'overall_score': row[2],
+                        'overall_signal': row[3],
+                        'positive_news_count': row[4],
+                        'negative_news_count': row[5],
+                        'neutral_news_count': row[6],
+                        'risk_level': row[7],
+                        'recommendation': row[8],
+                        'trend': row[9],
+                        'momentum': row[10],
+                        'analyzed_at': row[11],
+                    })
+
+                return results
+
+        except Exception as e:
+            logger.error(f"Error retrieving stock sentiment history: {str(e)}")
+            return []
+
+    def get_market_sentiment_history(
+        self,
+        region: str,
+        days: int = 30,
+        limit: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Get historical market sentiment
+
+        Args:
+            region: Market region
+            days: Number of days of history
+            limit: Maximum records to return
+
+        Returns:
+            List of market sentiment records
+        """
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    SELECT region, name, overall_score, overall_signal, fear_greed_index,
+                           outlook, prediction, confidence, analyzed_at
+                    FROM market_sentiment
+                    WHERE region = ?
+                    AND analyzed_at >= datetime('now', ?)
+                    ORDER BY analyzed_at DESC
+                """
+                params = [region, f'-{days} days']
+
+                if limit:
+                    query += f" LIMIT {limit}"
+
+                cursor.execute(query, params)
+                rows = cursor.fetchall()
+
+                results = []
+                for row in rows:
+                    results.append({
+                        'region': row[0],
+                        'name': row[1],
+                        'overall_score': row[2],
+                        'overall_signal': row[3],
+                        'fear_greed_index': row[4],
+                        'outlook': row[5],
+                        'prediction': row[6],
+                        'confidence': row[7],
+                        'analyzed_at': row[8],
+                    })
+
+                return results
+
+        except Exception as e:
+            logger.error(f"Error retrieving market sentiment history: {str(e)}")
+            return []
+
+    def get_sentiment_dataframe(
+        self,
+        symbol: str,
+        days: int = 30
+    ) -> pd.DataFrame:
+        """
+        Get stock sentiment history as DataFrame
+
+        Args:
+            symbol: Stock symbol
+            days: Number of days of history
+
+        Returns:
+            DataFrame with sentiment data
+        """
+        history = self.get_stock_sentiment_history(symbol, days)
+
+        if not history:
+            return pd.DataFrame()
+
+        df = pd.DataFrame(history)
+        df['analyzed_at'] = pd.to_datetime(df['analyzed_at'])
+        df.set_index('analyzed_at', inplace=True)
+        df.sort_index(inplace=True)
+
+        return df

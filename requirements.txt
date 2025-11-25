@@ -40,3 +40,11 @@ pytest-cov>=4.1.0
 colorama>=0.4.6
 tabulate>=0.9.0
 tqdm>=4.66.0
+
+# Sentiment Analysis
+feedparser>=6.0.10
+nltk>=3.8.1
+textblob>=0.17.1
+
+# News APIs (optional)
+newsapi-python>=0.2.7
