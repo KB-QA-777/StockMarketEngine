@@ -225,7 +225,9 @@ class FinancialSentimentEngine:
 
         # Method 1: Lexicon-based analysis
         lexicon_score, lexicon_conf, keywords = self.text_engine.analyze(text)
-        scores.append((lexicon_score, lexicon_conf * 1.2))  # Higher weight for financial lexicon
+        # Ensure minimum weight of 0.1 to avoid division by zero
+        lexicon_weight = max(0.1, lexicon_conf * 1.2)
+        scores.append((lexicon_score, lexicon_weight))
         methods_used.append("lexicon")
 
         # Method 2: VADER sentiment (if available)
